@@ -432,7 +432,7 @@ function LoginScreen({ onLogin, branding }) {
         <div className="wa-login-logo">
           <WeddingMonogram size={72} />
           <h1>Wedding Access</h1>
-          <p>Plateforme cérémonie · {branding?.eventDate ? new Date(branding.eventDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '4 Juillet 2026'}</p>
+          <p>Plateforme cérémonie{branding?.eventDate ? ' · ' + new Date(branding.eventDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</p>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="wa-form-group">
@@ -981,7 +981,7 @@ function TemplatesScreen({ user, ceremonies, showToast }) {
 
 /* ── BRANDING ───────────────────────────────────── */
 function BrandingScreen({ user, branding, setBranding, showToast }) {
-  const [form, setForm] = useState({ appName: branding?.appName || 'Wedding Access', coupleNames: branding?.coupleNames || 'M & J', eventDate: branding?.eventDate || '2026-07-04', primaryColor: branding?.primaryColor || '#C9A84C' });
+  const [form, setForm] = useState({ appName: branding?.appName || 'Wedding Access', coupleNames: branding?.coupleNames || 'M & J', eventDate: branding?.eventDate || '', primaryColor: branding?.primaryColor || '#C9A84C' });
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState('');
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -1326,7 +1326,7 @@ function ScannerScreen({ user, showToast }) {
     <div className="wa-scanner-wrap">
       <div style={{ textAlign: 'center', width: '100%' }}>
         <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.5rem', fontWeight: 500, color: 'var(--gold)', marginBottom: '.25rem' }}>Scanner d'entrée</h2>
-        <p className="wa-text-sm wa-text-muted">{cerName} · 4 juillet 2026</p>
+        <p className="wa-text-sm wa-text-muted">{cerName}</p>
       </div>
 
       <div className="wa-scanner-viewport" style={{ display: cameraOn ? 'block' : 'none', width: '100%' }}>

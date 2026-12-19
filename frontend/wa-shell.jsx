@@ -72,7 +72,6 @@ function Shell({ user, branding, onBrandingUpdate, onLogout }) {
             <WeddingMonogram size={70} />
           )}
           <h1 style={{ marginTop:'.5rem' }}>{branding?.appName || 'Wedding Access'}</h1>
-          <p style={{ fontFamily:'var(--wa-font-serif)', fontStyle:'italic' }}>4 Juillet 2026</p>
         </div>
 
         <nav className="wa-nav">

@@ -32,7 +32,7 @@ export class AppService implements OnModuleInit {
         name: "Vin d'honneur",
         type: 'VIN_HONNEUR',
         description: 'Cocktail de mariage',
-        date: new Date('2026-07-04T16:00:00Z'),
+        date: new Date(),
         location: 'Domaine des Roses',
       },
     });
@@ -44,7 +44,7 @@ export class AppService implements OnModuleInit {
         name: 'Dîner de mariage',
         type: 'DINER',
         description: 'Dîner de réception',
-        date: new Date('2026-07-04T19:30:00Z'),
+        date: new Date(),
         location: 'Domaine des Roses — Salle de réception',
       },
     });

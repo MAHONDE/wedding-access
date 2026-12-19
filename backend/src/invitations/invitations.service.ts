@@ -126,34 +126,25 @@ export class InvitationsService {
       data: { isObsolete: true, status: 'OBSOLETE' },
     });
 
-    // 6. Resolve monogram buffer (optional, best-effort)
-    const branding = await this.prisma.appBranding.findFirst();
-    let monogramBuffer: Buffer | null = null;
-    if (branding?.monogramPath && fs.existsSync(branding.monogramPath)) {
-      monogramBuffer = fs.readFileSync(branding.monogramPath);
-    } else if (branding?.monogramData) {
-      monogramBuffer = Buffer.from(branding.monogramData, 'base64');
-    }
-
-    // 7. Generate PDF
+    // 6. Generate PDF
     const dir = path.join(STORAGE, 'invitations');
     fs.mkdirSync(dir, { recursive: true });
 
     let tmpPath: string;
     if (activeTemplate) {
-      tmpPath = await this.generateFromTemplate(guest, qrCode, qrBuffer, activeTemplate, dir, monogramBuffer);
+      tmpPath = await this.generateFromTemplate(guest, qrCode, qrBuffer, activeTemplate, dir);
     } else {
-      tmpPath = await this.generateDefault(guest, qrCode, qrBuffer, dir, monogramBuffer);
+      tmpPath = await this.generateDefault(guest, qrCode, qrBuffer, dir);
     }
 
-    // 8. Rename to guest-named file
+    // 7. Rename to guest-named file
     const baseFileName = this.buildGuestFileName(guest);
     const { filePath: finalPath, fileName } = this.getUniqueFilePath(dir, baseFileName);
     if (tmpPath !== finalPath) {
       fs.renameSync(tmpPath, finalPath);
     }
 
-    // 9. Save invitation — status GENERATED only after successful PDF creation
+    // 8. Save invitation — status GENERATED only after successful PDF creation
     const invitation = await this.prisma.invitation.create({
       data: {
         guestId,
@@ -180,7 +171,6 @@ export class InvitationsService {
     qrCode: any,
     qrBuffer: Buffer,
     dir: string,
-    monogramBuffer?: Buffer | null,
   ): Promise<string> {
     const pdfDoc = await PDFDocument.create();
     const page = pdfDoc.addPage([420, 595]);
@@ -196,66 +186,42 @@ export class InvitationsService {
     page.drawRectangle({ x: 12, y: 12, width: width - 24, height: height - 24, borderColor: gold, borderWidth: 0.8 });
     page.drawRectangle({ x: 18, y: 18, width: width - 36, height: height - 36, borderColor: gold, borderWidth: 0.3 });
 
-    // Couple monogram at top center
-    let yShift = 0;
-    if (monogramBuffer) {
-      try {
-        let monoImg;
-        try { monoImg = await pdfDoc.embedPng(monogramBuffer); }
-        catch { monoImg = await pdfDoc.embedJpg(monogramBuffer); }
-        const MONO_W = 80;
-        const MONO_H = Math.round(MONO_W * monoImg.height / monoImg.width);
-        page.drawImage(monoImg, { x: (width - MONO_W) / 2, y: height - MONO_H - 20, width: MONO_W, height: MONO_H });
-        yShift = MONO_H + 18;
-      } catch {}
-    }
-
     const ceremonyName = guest.ceremony.name || 'Mariage';
     const coupleW = fontSerif.widthOfTextAtSize(ceremonyName, 22);
-    page.drawText(ceremonyName, { x: (width - coupleW) / 2, y: height - 80 - yShift, size: 22, font: fontSerif, color: gold });
+    page.drawText(ceremonyName, { x: (width - coupleW) / 2, y: height - 80, size: 22, font: fontSerif, color: gold });
 
     page.drawLine({
-      start: { x: 60, y: height - 100 - yShift },
-      end:   { x: width - 60, y: height - 100 - yShift },
+      start: { x: 60, y: height - 100 },
+      end:   { x: width - 60, y: height - 100 },
       color: gold, thickness: 0.5,
     });
 
     const inviteText = 'vous invitent à célébrer leur mariage';
     const inviteW = fontSans.widthOfTextAtSize(inviteText, 10);
-    page.drawText(inviteText, { x: (width - inviteW) / 2, y: height - 128 - yShift, size: 10, font: fontSans, color: muted });
+    page.drawText(inviteText, { x: (width - inviteW) / 2, y: height - 128, size: 10, font: fontSans, color: muted });
 
     const guestW = fontSerif.widthOfTextAtSize(guest.primaryName, 20);
-    page.drawText(guest.primaryName, { x: (width - guestW) / 2, y: height - 174 - yShift, size: 20, font: fontSerif, color: dark });
+    page.drawText(guest.primaryName, { x: (width - guestW) / 2, y: height - 174, size: 20, font: fontSerif, color: dark });
 
     if (guest.companionName) {
       const companionLabel = `& ${guest.companionName}`;
       const compW = fontSerif.widthOfTextAtSize(companionLabel, 15);
-      page.drawText(companionLabel, { x: (width - compW) / 2, y: height - 202 - yShift, size: 15, font: fontSerif, color: dark });
-    }
-
-    const ceremDate = guest.ceremony.date
-      ? new Date(guest.ceremony.date).toLocaleDateString('fr-FR', {
-          weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-        })
-      : '';
-    if (ceremDate) {
-      const dateW = fontSans.widthOfTextAtSize(ceremDate, 11);
-      page.drawText(ceremDate, { x: (width - dateW) / 2, y: height - 238 - yShift, size: 11, font: fontSans, color: muted });
+      page.drawText(companionLabel, { x: (width - compW) / 2, y: height - 202, size: 15, font: fontSerif, color: dark });
     }
 
     if (guest.ceremony.location) {
       const locW = fontSans.widthOfTextAtSize(guest.ceremony.location, 10);
-      page.drawText(guest.ceremony.location, { x: (width - locW) / 2, y: height - 260 - yShift, size: 10, font: fontSans, color: muted });
+      page.drawText(guest.ceremony.location, { x: (width - locW) / 2, y: height - 238, size: 10, font: fontSans, color: muted });
     }
 
     if (guest.table) {
       const tableText = `Table : ${guest.table.name}`;
       const tableW = fontSerif.widthOfTextAtSize(tableText, 13);
-      page.drawText(tableText, { x: (width - tableW) / 2, y: height - 296 - yShift, size: 13, font: fontSerif, color: gold });
+      page.drawText(tableText, { x: (width - tableW) / 2, y: height - 296, size: 13, font: fontSerif, color: gold });
     }
 
     // QR code — always embedded (qrBuffer is guaranteed non-null)
-    const qrSize = yShift > 0 ? 88 : 100;
+    const qrSize = 100;
     const qrX    = (width - qrSize) / 2;
     const qrY    = 70;
     page.drawRectangle({ x: qrX - 4, y: qrY - 4, width: qrSize + 8, height: qrSize + 8, borderColor: gold, borderWidth: 0.5 });
@@ -278,7 +244,6 @@ export class InvitationsService {
     qrBuffer: Buffer,
     template: any,
     dir: string,
-    monogramBuffer?: Buffer | null,
   ): Promise<string> {
     // qrZoneConfig is validated upstream — it is guaranteed to exist here
     const { x, y, width: w, height: h } = template.qrZoneConfig as any;
@@ -287,19 +252,6 @@ export class InvitationsService {
     const pdfDoc = await PDFDocument.load(templateBytes);
     const pages  = pdfDoc.getPages();
     const page   = pages[0];
-    const { width, height } = page.getSize();
-
-    // Couple monogram in upper-right corner
-    if (monogramBuffer) {
-      try {
-        let monoImg;
-        try { monoImg = await pdfDoc.embedPng(monogramBuffer); }
-        catch { monoImg = await pdfDoc.embedJpg(monogramBuffer); }
-        const MONO_W = 60;
-        const MONO_H = Math.round(MONO_W * monoImg.height / monoImg.width);
-        page.drawImage(monoImg, { x: width - MONO_W - 14, y: height - MONO_H - 14, width: MONO_W, height: MONO_H });
-      } catch {}
-    }
 
     // QR code — always embedded at qrZoneConfig position
     const qrImage = await pdfDoc.embedPng(qrBuffer);

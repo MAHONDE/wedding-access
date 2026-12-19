@@ -239,15 +239,6 @@ function DashboardScreen({ user, branding }) {
       )}
 
       <div className="wa-card">
-        {branding?.monogramUrl && (
-          <div className="wa-monogram-hero">
-            <img
-              src={branding.monogramUrl}
-              alt="Monogramme du couple"
-              className="wa-monogram-hero-img"
-            />
-          </div>
-        )}
         <div className="wa-card-title">Bienvenue, {user.firstName}</div>
         <p style={{ color:'var(--wa-muted)', fontSize:'13px', marginTop:'.25rem' }}>
           Utilisez le menu pour gérer les invités, scanner les QR codes et générer les invitations.
@@ -935,7 +926,7 @@ function BrandingScreen({ user, branding, onUpdate }) {
           Monogramme du couple
         </div>
         <p style={{ fontSize:'12px', color:'var(--wa-muted)', marginTop:'.25rem', marginBottom:'1rem' }}>
-          Élément décoratif personnalisé pour les mariés. Apparaît sur le tableau de bord, le scanner et dans les invitations PDF. Recommandé : PNG fond transparent, format carré.
+          Élément décoratif personnalisé pour les mariés. Apparaît sur l'écran du scanner. Recommandé : PNG fond transparent, format carré.
         </p>
 
         <div style={{ textAlign:'center', marginBottom:'1rem' }}>
@@ -978,7 +969,6 @@ function BrandingScreen({ user, branding, onUpdate }) {
               ? <img src={appLogoUrl} alt="Logo app" style={{ maxWidth:'100px', maxHeight:'48px', objectFit:'contain', marginBottom:'.5rem' }} />
               : <WeddingMonogram size={60} />}
             <div style={{ fontFamily:'Playfair Display, Georgia, serif', fontSize:'1rem', color:'#C9A84C', marginTop:'.5rem' }}>{appName || 'Wedding Access'}</div>
-            <div style={{ fontSize:'11px', color:'#9B9490', marginTop:'2px', fontStyle:'italic', fontFamily:'Cormorant Garamond, Georgia, serif' }}>4 Juillet 2026</div>
           </div>
           {/* Night */}
           <div style={{ background:'#0D1B34', border:'1px solid rgba(212,175,55,.2)', borderRadius:'var(--wa-radius-lg)', padding:'1.5rem', textAlign:'center' }}>
@@ -987,7 +977,6 @@ function BrandingScreen({ user, branding, onUpdate }) {
               ? <img src={appLogoUrl} alt="Logo app" style={{ maxWidth:'100px', maxHeight:'48px', objectFit:'contain', marginBottom:'.5rem', filter:'drop-shadow(0 0 8px rgba(212,175,55,.3))' }} />
               : <svg width="60" height="60" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="none" stroke="#D4AF37" strokeWidth=".8" strokeDasharray="2,4" /><text x="50" y="57" textAnchor="middle" fontFamily="Cormorant Garamond" fontSize="22" fill="#D4AF37">M &amp; J</text></svg>}
             <div style={{ fontFamily:'Playfair Display, Georgia, serif', fontSize:'1rem', color:'#D4AF37', marginTop:'.5rem', textShadow:'0 0 12px rgba(212,175,55,.3)' }}>{appName || 'Wedding Access'}</div>
-            <div style={{ fontSize:'11px', color:'#6A85A8', marginTop:'2px', fontStyle:'italic', fontFamily:'Cormorant Garamond, Georgia, serif' }}>4 Juillet 2026</div>
           </div>
         </div>
 
@@ -997,7 +986,7 @@ function BrandingScreen({ user, branding, onUpdate }) {
             <img src={monogramUrl} alt="Monogramme" style={{ width:'64px', height:'64px', objectFit:'contain' }} />
             <div>
               <div style={{ fontSize:'12px', fontWeight:600, color:'var(--wa-charcoal)' }}>Monogramme du couple</div>
-              <div style={{ fontSize:'11px', color:'var(--wa-muted)', marginTop:'2px' }}>Visible dans les invitations PDF, le tableau de bord et le scanner.</div>
+              <div style={{ fontSize:'11px', color:'var(--wa-muted)', marginTop:'2px' }}>Visible sur l'écran du scanner.</div>
             </div>
           </div>
         )}
