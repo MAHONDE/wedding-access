@@ -1,11 +1,63 @@
 /* Wedding Access · Scanner QR */
 const { useState, useEffect, useRef, useCallback } = React;
 
+/* jsQR: pure-JS decoder for browsers without a native QR BarcodeDetector (Safari iOS, Firefox) */
+const JSQR_SRC = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+let jsQRPromise = null;
+
+function loadJsQR() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (!jsQRPromise) {
+    jsQRPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = JSQR_SRC;
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.onload  = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error('jsQR indisponible')));
+      s.onerror = () => { jsQRPromise = null; reject(new Error('jsQR indisponible')); };
+      document.head.appendChild(s);
+    });
+  }
+  return jsQRPromise;
+}
+
+/* Returns detect(video) → token | null. Native detector when it supports QR, jsQR otherwise. */
+async function createQrDetector() {
+  if ('BarcodeDetector' in window) {
+    try {
+      const formats = await BarcodeDetector.getSupportedFormats();
+      if (formats.includes('qr_code')) {
+        const det = new BarcodeDetector({ formats: ['qr_code'] });
+        return async (video) => {
+          const codes = await det.detect(video);
+          return codes.length > 0 ? codes[0].rawValue : null;
+        };
+      }
+    } catch {}
+  }
+
+  const jsQR   = await loadJsQR();
+  const canvas = document.createElement('canvas');
+  const ctx    = canvas.getContext('2d', { willReadFrequently: true });
+  return async (video) => {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    // Downscale large frames: keeps decoding fast on phones
+    const scale = Math.min(1, 720 / Math.max(vw, vh));
+    const w = Math.round(vw * scale), h = Math.round(vh * scale);
+    if (canvas.width !== w)  canvas.width  = w;
+    if (canvas.height !== h) canvas.height = h;
+    ctx.drawImage(video, 0, 0, w, h);
+    const code = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    return code && code.data ? code.data : null;
+  };
+}
+
 function ScannerScreen({ user, branding }) {
   const videoRef  = useRef(null);
   const streamRef = useRef(null);
   const detRef    = useRef(null);
-  const rafRef    = useRef(null);
+  const scanRef   = useRef(null);
   const resetRef  = useRef(null);
 
   const [cameraOn, setCameraOn] = useState(false);
@@ -28,7 +80,7 @@ function ScannerScreen({ user, branding }) {
 
   /* ── Cleanup ── */
   const stopCamera = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
+    clearTimeout(scanRef.current);
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     setCameraOn(false);
@@ -36,32 +88,62 @@ function ScannerScreen({ user, branding }) {
 
   useEffect(() => () => { stopCamera(); clearTimeout(resetRef.current); }, [stopCamera]);
 
+  /* Preload jsQR on devices without a native detector, so the first scan starts at once */
+  useEffect(() => {
+    if (!('BarcodeDetector' in window)) loadJsQR().catch(() => {});
+  }, []);
+
   /* ── Camera ── */
   async function startCamera() {
     setResult(null); setStep('idle'); setManual('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      alert("La caméra n'est pas accessible dans ce navigateur. Sur iPhone, ouvrez l'application dans Safari, ou utilisez la saisie manuelle.");
+      return;
+    }
+
+    let stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
-      setCameraOn(true);
-      if ('BarcodeDetector' in window) {
-        detRef.current = new BarcodeDetector({ formats: ['qr_code'] });
-        scheduleScan();
-      }
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+    } catch (e) {
+      alert(e?.name === 'NotAllowedError'
+        ? "Accès à la caméra refusé. Sur iPhone : Réglages > Safari > Caméra > Autoriser, puis rechargez la page."
+        : "Impossible d'accéder à la caméra. Utilisez la saisie manuelle.");
+      return;
+    }
+
+    streamRef.current = stream;
+    const video = videoRef.current;
+    if (video) {
+      video.srcObject = stream;
+      video.muted = true;               // iOS only autoplays muted inline video
+      video.play().catch(() => {});
+    }
+    setCameraOn(true);
+
+    try {
+      detRef.current = await createQrDetector();
+      scheduleScan();
     } catch {
-      alert("Impossible d'accéder à la caméra. Utilisez la saisie manuelle.");
+      stopCamera();
+      alert("Le lecteur de QR code n'a pas pu être chargé. Vérifiez votre connexion Internet ou utilisez la saisie manuelle.");
     }
   }
 
   function scheduleScan() {
-    rafRef.current = requestAnimationFrame(async () => {
-      if (!videoRef.current || !detRef.current || !streamRef.current) return;
+    scanRef.current = setTimeout(async () => {
+      const video = videoRef.current;
+      if (!video || !detRef.current || !streamRef.current) return;
       try {
-        const codes = await detRef.current.detect(videoRef.current);
-        if (codes.length > 0) { stopCamera(); await handleToken(codes[0].rawValue); return; }
+        if (video.readyState >= 2) {      // HAVE_CURRENT_DATA: a frame is available
+          const token = await detRef.current(video);
+          if (token && streamRef.current) { stopCamera(); await handleToken(token); return; }
+        }
       } catch {}
       scheduleScan();
-    });
+    }, 120);
   }
 
   /* ── Two-step flow ── */
