@@ -141,6 +141,7 @@ model Template {
   ceremony     Ceremony     @relation(fields: [ceremonyId], references: [id])
   name         String
   filePath     String
+  fileData     Bytes?
   isActive     Boolean      @default(true)
   qrZoneConfig Json?
   placeholders Json?

@@ -91,7 +91,11 @@ export class InvitationsService {
       include: {
         ceremony: {
           include: {
-            templates: { where: { isActive: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+            // fileData (PDF bytes) is excluded here and only fetched when the disk copy is gone
+            templates: {
+              where: { isActive: true }, orderBy: { createdAt: 'desc' }, take: 1,
+              select: { id: true, filePath: true, qrZoneConfig: true },
+            },
           },
         },
         table: true,
@@ -102,12 +106,13 @@ export class InvitationsService {
 
     const activeTemplate = guest.ceremony.templates[0] || null;
 
-    // 2. Validate template has qrZoneConfig when a template is active
+    // 2. Validate template has qrZoneConfig and its PDF is available
     if (activeTemplate && !activeTemplate.qrZoneConfig) {
       throw new BadRequestException(
         'Zone QR non configurée pour ce template. Veuillez définir la zone QR dans la gestion des templates.',
       );
     }
+    const templateBytes = activeTemplate ? await this.loadTemplateBytes(activeTemplate) : null;
 
     // 3. Ensure active QR code exists
     const qrCode = await this.qr.ensureActiveForGuest(user, guestId);
@@ -120,29 +125,29 @@ export class InvitationsService {
       throw new InternalServerErrorException('Impossible de générer le QR code.');
     }
 
-    // 5. Mark older invitations obsolete
-    await this.prisma.invitation.updateMany({
-      where: { guestId, isObsolete: false },
-      data: { isObsolete: true, status: 'OBSOLETE' },
-    });
-
-    // 6. Generate PDF
+    // 5. Generate PDF
     const dir = path.join(STORAGE, 'invitations');
     fs.mkdirSync(dir, { recursive: true });
 
     let tmpPath: string;
     if (activeTemplate) {
-      tmpPath = await this.generateFromTemplate(guest, qrCode, qrBuffer, activeTemplate, dir);
+      tmpPath = await this.generateFromTemplate(guest, qrCode, qrBuffer, activeTemplate, templateBytes, dir);
     } else {
       tmpPath = await this.generateDefault(guest, qrCode, qrBuffer, dir);
     }
 
-    // 7. Rename to guest-named file
+    // 6. Rename to guest-named file
     const baseFileName = this.buildGuestFileName(guest);
     const { filePath: finalPath, fileName } = this.getUniqueFilePath(dir, baseFileName);
     if (tmpPath !== finalPath) {
       fs.renameSync(tmpPath, finalPath);
     }
+
+    // 7. Mark older invitations obsolete — only once the new PDF exists
+    await this.prisma.invitation.updateMany({
+      where: { guestId, isObsolete: false },
+      data: { isObsolete: true, status: 'OBSOLETE' },
+    });
 
     // 8. Save invitation — status GENERATED only after successful PDF creation
     const invitation = await this.prisma.invitation.create({
@@ -237,18 +242,36 @@ export class InvitationsService {
     return tmpPath;
   }
 
+  /* Template PDF bytes: disk copy if still present, otherwise the copy stored in DB.
+     Railway has no volume: the disk copy is lost on every redeploy. */
+  private async loadTemplateBytes(template: { id: string; filePath: string }): Promise<Buffer> {
+    if (template.filePath && fs.existsSync(template.filePath)) {
+      return fs.readFileSync(template.filePath);
+    }
+    const stored = await this.prisma.template.findUnique({
+      where: { id: template.id },
+      select: { fileData: true },
+    });
+    if (stored?.fileData) {
+      return Buffer.from(stored.fileData);
+    }
+    throw new BadRequestException(
+      "Le fichier du template d'invitation n'est plus disponible sur le serveur. Veuillez le téléverser à nouveau dans « Templates », puis redéfinir la zone QR.",
+    );
+  }
+
   /* ── Template-based PDF layout ── */
   private async generateFromTemplate(
     guest: any,
     qrCode: any,
     qrBuffer: Buffer,
     template: any,
+    templateBytes: Buffer,
     dir: string,
   ): Promise<string> {
     // qrZoneConfig is validated upstream — it is guaranteed to exist here
     const { x, y, width: w, height: h } = template.qrZoneConfig as any;
 
-    const templateBytes = fs.readFileSync(template.filePath);
     const pdfDoc = await PDFDocument.load(templateBytes);
     const pages  = pdfDoc.getPages();
     const page   = pages[0];

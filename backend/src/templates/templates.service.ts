@@ -10,6 +10,9 @@ import * as fs from 'fs';
 
 const STORAGE = process.env.STORAGE_PATH || './storage';
 
+/* Never send the stored PDF bytes back to the client */
+const withoutFile = ({ fileData, ...template }: any) => template;
+
 @Injectable()
 export class TemplatesService {
   constructor(private prisma: PrismaService) {}
@@ -40,14 +43,17 @@ export class TemplatesService {
       data: { isActive: false },
     });
 
-    return this.prisma.template.create({
+    // fileData: DB copy, survives Railway redeploys (the disk copy does not)
+    const template = await this.prisma.template.create({
       data: {
         ceremonyId,
         name: name || file.originalname,
         filePath,
+        fileData: file.buffer,
         isActive: true,
       },
     });
+    return withoutFile(template);
   }
 
   async getActive(user: any, ceremonyId: string) {
@@ -60,7 +66,7 @@ export class TemplatesService {
       orderBy: { createdAt: 'desc' },
     });
     if (!template) throw new NotFoundException('Aucun template actif pour cette cérémonie');
-    return template;
+    return withoutFile(template);
   }
 
   async update(user: any, ceremonyId: string, dto: any) {
@@ -78,7 +84,7 @@ export class TemplatesService {
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.placeholders !== undefined) data.placeholders = dto.placeholders;
 
-    return this.prisma.template.update({ where: { id: template.id }, data });
+    return withoutFile(await this.prisma.template.update({ where: { id: template.id }, data }));
   }
 
   async setQrZone(user: any, ceremonyId: string, config: { x: number; y: number; width: number; height: number }) {
@@ -92,10 +98,10 @@ export class TemplatesService {
     });
     if (!template) throw new NotFoundException('Aucun template actif');
 
-    return this.prisma.template.update({
+    return withoutFile(await this.prisma.template.update({
       where: { id: template.id },
       data: { qrZoneConfig: config },
-    });
+    }));
   }
 
   async deactivate(user: any, ceremonyId: string) {
