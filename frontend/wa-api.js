@@ -23,13 +23,19 @@
     if (res.status === 401) {
       setToken(null);
       global.dispatchEvent(new Event('wa:auth-expired'));
-      throw new Error('Session expirée');
+      throw httpError('Session expirée', 401);
     }
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch { data = text; }
-    if (!res.ok) throw new Error(data?.message || data || res.statusText);
+    if (!res.ok) throw httpError(data?.message || data || res.statusText, res.status);
     return data;
+  }
+
+  function httpError(message, status) {
+    const err = new Error(message);
+    err.status = status;
+    return err;
   }
 
   async function uploadFile(path, formData) {
@@ -52,25 +58,186 @@
     return data;
   }
 
-  async function downloadBlob(path, filename) {
+  async function fetchFile(path) {
     const headers = {};
     if (_token) headers['Authorization'] = 'Bearer ' + _token;
     const res = await fetch(cfg().apiBase + path, { headers });
     if (res.status === 401) {
       setToken(null);
       global.dispatchEvent(new Event('wa:auth-expired'));
-      throw new Error('Session expirée');
+      throw httpError('Session expirée', 401);
     }
-    if (!res.ok) throw new Error('Téléchargement échoué');
-    const blob = await res.blob();
+    if (!res.ok) throw httpError('Téléchargement échoué', res.status);
+    return res.blob();
+  }
+
+  function saveBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename || 'download.pdf';
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // Safari needs the URL to stay valid for a moment after the click
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async function downloadBlob(path, filename) {
+    saveBlob(await fetchFile(path), filename || 'download.pdf');
+  }
+
+  /* ── ZIP (stored, no compression: PDFs are already compressed) ── */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* files: [{ name, data: Uint8Array }] → Blob application/zip */
+  function buildZip(files) {
+    const enc  = new TextEncoder();
+    const now  = new Date();
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    const UTF8 = 0x0800; // general purpose flag bit 11: names are UTF-8
+    const parts = [], central = [];
+    let offset = 0;
+
+    for (const f of files) {
+      const name = enc.encode(f.name);
+      const size = f.data.length;
+      const crc  = crc32(f.data);
+
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true);
+      lh.setUint16(4, 20, true);
+      lh.setUint16(6, UTF8, true);
+      lh.setUint16(8, 0, true);
+      lh.setUint16(10, time, true);
+      lh.setUint16(12, date, true);
+      lh.setUint32(14, crc, true);
+      lh.setUint32(18, size, true);
+      lh.setUint32(22, size, true);
+      lh.setUint16(26, name.length, true);
+      lh.setUint16(28, 0, true);
+      parts.push(lh, name, f.data);
+
+      const cd = new DataView(new ArrayBuffer(46));
+      cd.setUint32(0, 0x02014b50, true);
+      cd.setUint16(4, 20, true);
+      cd.setUint16(6, 20, true);
+      cd.setUint16(8, UTF8, true);
+      cd.setUint16(10, 0, true);
+      cd.setUint16(12, time, true);
+      cd.setUint16(14, date, true);
+      cd.setUint32(16, crc, true);
+      cd.setUint32(20, size, true);
+      cd.setUint32(24, size, true);
+      cd.setUint16(28, name.length, true);
+      cd.setUint32(42, offset, true);
+      central.push(cd, name);
+
+      offset += 30 + name.length + size;
+      if (offset > 0xFFFFFFFF) throw new Error('Archive trop volumineuse (plus de 4 Go).');
+    }
+
+    const cdSize = central.reduce((s, p) => s + p.byteLength, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/zip' });
+  }
+
+  function safeFileName(label) {
+    return String(label || '')
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .substring(0, 200);
+  }
+
+  /* Same naming rule as the server (InvitationsService.buildGuestFileName) */
+  function guestFileBase(g) {
+    const label = (g.type === 'COUPLE' && g.companionName)
+      ? `${g.primaryName} et ${g.companionName}`
+      : g.primaryName;
+    return safeFileName(label) || 'Invitation';
+  }
+
+  /* Generates (same QR code) then fetches the PDF of every guest, and saves one ZIP.
+     opts.onProgress(done, total) · opts.control.cancelled = true stops after the requests in flight. */
+  async function downloadAllInvitations(guests, zipName, opts = {}) {
+    const { onProgress, control = {} } = opts;
+    const total   = guests.length;
+    const results = new Array(total);
+    const failures = [];
+    let next = 0, done = 0, ok = 0, fatal = null;
+
+    async function fetchOne(g) {
+      let lastErr;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const inv  = await post(`/invitations/${g.id}`);
+          const blob = await fetchFile(`/invitations/${inv.id}/download`);
+          return new Uint8Array(await blob.arrayBuffer());
+        } catch (e) {
+          lastErr = e;
+          if (e.status && e.status < 500) break; // business error: retrying will not help
+        }
+      }
+      throw lastErr;
+    }
+
+    async function worker() {
+      while (!fatal && !control.cancelled) {
+        const i = next++;
+        if (i >= total) return;
+        try {
+          results[i] = await fetchOne(guests[i]);
+          ok++;
+        } catch (e) {
+          if (e.status === 401) { fatal = e; return; }
+          failures.push({ guest: guests[i], message: e.message || String(e) });
+          // Same error on the first guests (template missing, QR zone not set…): stop early
+          if (ok === 0 && failures.length >= 3) { fatal = e; return; }
+        }
+        done++;
+        if (onProgress) onProgress(done, total);
+      }
+    }
+
+    await Promise.all([worker(), worker(), worker()]);
+    if (fatal) throw fatal;
+    if (control.cancelled) return { cancelled: true, ok, failures, total };
+    if (ok === 0) throw new Error('Aucune invitation n\'a pu être préparée.');
+
+    const used  = new Set();
+    const files = [];
+    guests.forEach((g, i) => {
+      if (!results[i]) return;
+      const base = guestFileBase(g);
+      let name = `${base}.pdf`;
+      for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n}).pdf`;
+      used.add(name.toLowerCase());
+      files.push({ name, data: results[i] });
+    });
+
+    saveBlob(buildZip(files), (safeFileName(zipName) || 'Invitations') + '.zip');
+    return { cancelled: false, ok, failures, total };
   }
 
   const get   = (p)    => req('GET',    p);
@@ -167,6 +334,7 @@
         return inv;
       },
       download: (id, fileName) => downloadBlob(`/invitations/${id}/download`, fileName || 'invitation.pdf'),
+      downloadAll: downloadAllInvitations,
       updateStatus: (id, status) => patch(`/invitations/${id}/status`, { status }),
     },
 

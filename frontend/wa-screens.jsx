@@ -537,6 +537,8 @@ function InvitationsScreen({ user }) {
   const [bulkLoading, setBulkLoading] = useState(false);
   const [bulkResult, setBulkResult]   = useState(null);
   const [generating, setGenerating]   = useState({});
+  const [zipProgress, setZipProgress] = useState(null);
+  const zipControl = useRef(null);
 
   useEffect(() => {
     if (ceremonies.length > 0 && !ceremonyId) setCeremonyId(ceremonies[0].id);
@@ -557,6 +559,36 @@ function InvitationsScreen({ user }) {
       setBulkResult(res);
     } catch (e) { alert(e.message); }
     finally { setBulkLoading(false); }
+  }
+
+  async function downloadAll() {
+    if (!ceremonyId || guests.length === 0) return;
+    if (!confirm(
+      `Télécharger les invitations des ${guests.length} invités de cette cérémonie dans un seul fichier ZIP ?\n\n` +
+      `Chaque PDF est recréé avec le QR code actuel de l'invité : les QR codes ne changent pas. ` +
+      `Gardez cette page ouverte pendant la préparation, qui peut prendre quelques minutes.`
+    )) return;
+    const control = { cancelled: false };
+    zipControl.current = control;
+    setZipProgress({ done: 0, total: guests.length, cancelling: false });
+    try {
+      const ceremony = ceremonies.find(c => c.id === ceremonyId);
+      const res = await WA.invitations.downloadAll(guests, `Invitations - ${ceremony?.name || 'cérémonie'}`, {
+        control,
+        onProgress: (done, total) => setZipProgress(p => ({ ...(p || {}), done, total })),
+      });
+      if (!res.cancelled && res.failures.length > 0) {
+        const lines = res.failures.slice(0, 10).map(f => `• ${guestDisplayName(f.guest)} : ${f.message}`);
+        if (res.failures.length > 10) lines.push(`… et ${res.failures.length - 10} autres`);
+        alert(`${res.ok}/${res.total} invitations dans le ZIP.\n\nNon incluses :\n${lines.join('\n')}`);
+      }
+    } catch (e) { alert(e.message); }
+    finally { zipControl.current = null; setZipProgress(null); }
+  }
+
+  function cancelDownloadAll() {
+    if (zipControl.current) zipControl.current.cancelled = true;
+    setZipProgress(p => p && ({ ...p, cancelling: true }));
   }
 
   async function generateOne(guest) {
@@ -580,9 +612,24 @@ function InvitationsScreen({ user }) {
               ✓ {bulkResult.succeeded}/{bulkResult.total} générées
             </span>
           )}
-          <button className="wa-btn wa-btn-primary" onClick={generateAll} disabled={bulkLoading || !ceremonyId}>
+          <button className="wa-btn wa-btn-primary" onClick={generateAll} disabled={bulkLoading || !!zipProgress || !ceremonyId}>
             {bulkLoading ? 'Génération en cours…' : '⬇ Générer toutes'}
           </button>
+          {zipProgress ? (
+            <>
+              <button className="wa-btn wa-btn-secondary" disabled>
+                {zipProgress.cancelling ? 'Annulation…' : `Préparation du ZIP… ${zipProgress.done}/${zipProgress.total}`}
+              </button>
+              {!zipProgress.cancelling && (
+                <button className="wa-btn wa-btn-ghost" onClick={cancelDownloadAll}>Annuler</button>
+              )}
+            </>
+          ) : (
+            <button className="wa-btn wa-btn-secondary" onClick={downloadAll}
+              disabled={bulkLoading || loading || !ceremonyId || guests.length === 0}>
+              ⬇ Tout télécharger (ZIP)
+            </button>
+          )}
         </div>
       </div>
 
@@ -590,6 +637,7 @@ function InvitationsScreen({ user }) {
         Cliquez sur <strong>Générer toutes</strong> pour créer les PDFs de tous les invités en une seule opération.
         Ou générez individuellement avec le bouton PDF sur chaque ligne.
         Le QR code est créé automatiquement si absent.
+        <br/><strong>Tout télécharger (ZIP)</strong> regroupe les invitations de tous les invités de la cérémonie dans un seul fichier, sans changer les QR codes.
       </div>
 
       {/* Guest list with invitation actions */}
