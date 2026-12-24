@@ -12,6 +12,7 @@ import { Response } from 'express';
 import { InvitationsService } from './invitations.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { attachmentDisposition } from '../common/utils/content-disposition';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -57,10 +58,9 @@ export class InvitationsController {
   ) {
     const filePath = await this.service.download(user, id);
     const fileName = path.basename(filePath);
-    const encoded = encodeURIComponent(fileName);
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="${fileName}"; filename*=UTF-8''${encoded}`,
+      'Content-Disposition': attachmentDisposition(fileName),
     });
     fs.createReadStream(filePath).pipe(res);
   }

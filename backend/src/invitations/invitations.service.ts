@@ -272,8 +272,15 @@ export class InvitationsService {
     // qrZoneConfig is validated upstream — it is guaranteed to exist here
     const { x, y, width: w, height: h } = template.qrZoneConfig as any;
 
-    const pdfDoc = await PDFDocument.load(templateBytes);
-    const pages  = pdfDoc.getPages();
+    // The template pages are copied into a brand-new document instead of editing the
+    // template in place. Templates saved with incremental updates (e.g. ChatGPT or Adobe
+    // "Content Credentials") hold the same object in several generations; saving them
+    // in place makes pdf-lib write a shifted xref table that strict readers (iPhone,
+    // Windows) refuse to open. Copied objects are renumbered from scratch.
+    const templateDoc = await PDFDocument.load(templateBytes);
+    const pdfDoc = await PDFDocument.create();
+    const pages  = await pdfDoc.copyPages(templateDoc, templateDoc.getPageIndices());
+    pages.forEach((p) => pdfDoc.addPage(p));
     const page   = pages[0];
 
     // QR code — always embedded at qrZoneConfig position
@@ -281,7 +288,8 @@ export class InvitationsService {
     page.drawImage(qrImage, { x, y, width: w, height: h });
 
     const tmpPath = path.join(dir, `_tmp_${guest.id}_${Date.now()}.pdf`);
-    fs.writeFileSync(tmpPath, await pdfDoc.save());
+    // Classic xref table rather than an xref stream: the most widely supported form
+    fs.writeFileSync(tmpPath, await pdfDoc.save({ useObjectStreams: false }));
     return tmpPath;
   }
 
